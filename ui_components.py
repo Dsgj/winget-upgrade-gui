@@ -32,6 +32,7 @@ class ConfirmDialog(ctk.CTkToplevel):
         super().__init__(parent)
         self._on_answer = on_answer
         self._answered = False
+        self._topmost_timer: str | None = None
 
         self.title(title)
         self.resizable(False, False)
@@ -86,6 +87,18 @@ class ConfirmDialog(ctk.CTkToplevel):
         self.grab_set()
         yes_button.focus_set()
 
+        # The prompt pauses a batch while the user is often working in the
+        # very app it asks about. Windows may open it behind that app, so
+        # raise it above every window, but only briefly.
+        self.lift()
+        self.attributes("-topmost", True)
+        self._topmost_timer = self.after(500, self._release_topmost)
+
+    def _release_topmost(self) -> None:
+        self._topmost_timer = None
+        if self.winfo_exists():
+            self.attributes("-topmost", False)
+
     def _center_on(self, parent) -> None:
         x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
         y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
@@ -99,6 +112,9 @@ class ConfirmDialog(ctk.CTkToplevel):
         self._on_answer(value)
 
     def _close(self) -> None:
+        if self._topmost_timer is not None:
+            self.after_cancel(self._topmost_timer)
+            self._topmost_timer = None
         try:
             self.grab_release()
         except Exception:
@@ -437,6 +453,10 @@ class PackageListFrame(ctk.CTkScrollableFrame):
 class OutputConsole(ctk.CTkFrame):
     """A console-style output display for command logs."""
 
+    # Long sessions would otherwise grow the console, and the cost of
+    # redrawing it, without limit.
+    MAX_LINES = 5000
+
     def __init__(self, parent, **kwargs):
         super().__init__(parent, **kwargs)
 
@@ -483,6 +503,11 @@ class OutputConsole(ctk.CTkFrame):
     def append(self, text: str) -> None:
         self.textbox.configure(state="normal")
         self.textbox.insert("end", text + "\n")
+        # "end-1c" is the start of the empty line after the last newline.
+        line_count = int(self.textbox.index("end-1c").split(".")[0]) - 1
+        excess = line_count - self.MAX_LINES
+        if excess > 0:
+            self.textbox.delete("1.0", f"{excess + 1}.0")
         self.textbox.see("end")
         self.textbox.configure(state="disabled")
 

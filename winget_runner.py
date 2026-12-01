@@ -27,12 +27,17 @@ SCAN_TIMEOUT_SECONDS = 180
 # https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md
 FAILURE_RETURN_CODES = {
     0x8A150001: "winget internal error",
+    0x8A150002: "winget rejected the command — update 'App Installer' from the Microsoft Store",
+    0x8A150005: "winget was interrupted before it finished",
     0x8A150006: "The installer ran but failed",
     0x8A150008: "Downloading the installer failed — check your network",
+    0x8A15000F: "winget source data is missing — run: winget source update",
+    0x8A150010: "No installer for this system (architecture, scope or Windows version)",
     0x8A150011: "Installer hash mismatch — the download does not match the manifest",
     0x8A150014: "No package found matching the given ID",
-    0x8A150016: "Multiple packages matched — the package ID is ambiguous",
+    0x8A150016: "Multiple packages or installations match this ID",
     0x8A150019: "Administrator privileges are required for this upgrade",
+    0x8A15001E: "Microsoft Store install failed — try updating it in the Microsoft Store app",
     0x8A150041: "Package license agreements were not accepted",
     0x8A150046: "Source agreements were not accepted",
     0x8A150056: "This installer refuses to run from an administrator session",
@@ -109,9 +114,9 @@ class UpgradeResult:
 def clean_line(line: str) -> str:
     """Reduce a winget output line to its final visible text.
 
-    winget animates spinners and progress bars with carriage returns and
-    backspaces even when writing to a pipe; only the text after the last
-    carriage return is what the user would have seen.
+    Some winget builds animate spinners and progress bars with carriage
+    returns and backspaces even when writing to a pipe; only the text after
+    the last carriage return is what the user would have seen.
     """
     if "\r" in line:
         line = line.rsplit("\r", 1)[-1]
@@ -170,6 +175,9 @@ def parse_winget_output(output: str) -> list[Package]:
     """
     lines = [clean_line(line) for line in output.splitlines()]
     packages: list[Package] = []
+    # Side-by-side installs (x86 + x64 runtimes) repeat an ID; the UI keys
+    # rows by ID, so only the first row is kept. IDs are case-insensitive.
+    seen_ids: set[str] = set()
 
     separator_indices = [
         i for i, line in enumerate(lines) if i > 0 and _is_separator(line)
@@ -217,6 +225,9 @@ def parse_winget_output(output: str) -> list[Package]:
             # that cannot be determined") without matching English text.
             if not pkg_id or " " in pkg_id or not available:
                 continue
+            if pkg_id.casefold() in seen_ids:
+                continue
+            seen_ids.add(pkg_id.casefold())
 
             packages.append(
                 Package(
@@ -308,24 +319,39 @@ def get_upgradable_packages() -> ScanResult:
     packages = parse_winget_output(output)
     code = result.returncode & 0xFFFFFFFF
     logger.info("Scan finished: code=0x%08X, %d packages", code, len(packages))
+    return ScanResult(packages=packages, raw_output=output, error=scan_error(packages, output, code))
 
-    error = None
-    if not packages and code != 0 and code not in BENIGN_RETURN_CODES:
-        error = interpret_return_code(code)[1]
-    elif not packages and any(_is_separator(clean_line(line)) for line in output.splitlines()):
-        error = (
+
+def scan_error(packages: list[Package], output: str, code: int) -> str | None:
+    """Explain why a scan found nothing, or None when the result is genuine."""
+    if packages:
+        return None
+    code &= 0xFFFFFFFF
+    lines = [clean_line(line) for line in output.splitlines()]
+    if code != 0 and code not in BENIGN_RETURN_CODES:
+        reason = interpret_return_code(code)[1]
+        if code not in FAILURE_RETURN_CODES or code in GENERIC_FAILURE_CODES:
+            hint = failure_hint(lines)
+            if hint:
+                reason = f"{reason} — {hint}"
+        return reason
+    if any(_is_separator(line) for line in lines):
+        return (
             "winget listed updates but the output could not be parsed. "
             "Please open an issue with the contents of the output log."
         )
-    return ScanResult(packages=packages, raw_output=output, error=error)
+    return None
 
 
 def _build_upgrade_command(package_id: str, pinned: bool) -> list[str]:
-    cmd = [
-        "winget",
-        "upgrade",
-        "--id",
-        package_id,
+    # Without --exact winget treats --id as a substring, so "Google.Antigravity"
+    # could also hit "Google.AntigravityIDE". Older winget builds truncate long
+    # IDs with an ellipsis; such a stub can only be matched as a substring.
+    truncated = package_id.endswith("…")
+    cmd = ["winget", "upgrade", "--id", package_id.rstrip("…")]
+    if not truncated:
+        cmd.append("--exact")
+    cmd += [
         "--accept-package-agreements",
         "--accept-source-agreements",
         "--disable-interactivity",
@@ -355,15 +381,21 @@ def execute_upgrade(
         return UpgradeResult(package.id, False, f"Could not run winget: {exc}")
 
     lines: list[str] = []
-    assert process.stdout is not None
-    for raw_line in process.stdout:
-        line = clean_line(raw_line)
-        if is_noise_line(line):
-            continue
-        lines.append(line)
-        if output_callback:
-            output_callback(line)
-    process.wait()
+    with process:
+        assert process.stdout is not None
+        for raw_line in process.stdout:
+            line = clean_line(raw_line)
+            if is_noise_line(line):
+                continue
+            lines.append(line)
+            if output_callback is not None:
+                try:
+                    output_callback(line)
+                except Exception:
+                    # Keep draining: winget blocks once the pipe buffer fills.
+                    logger.exception("Output callback failed; continuing without it")
+                    output_callback = None
+        process.wait()
 
     success, reason, reboot = interpret_return_code(process.returncode)
     code = process.returncode & 0xFFFFFFFF

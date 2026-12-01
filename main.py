@@ -18,6 +18,7 @@ import customtkinter as ctk
 
 import config
 import process_guard
+import single_instance
 from ui_components import (
     SUCCESS_COLORS,
     SUCCESS_HOVER,
@@ -26,6 +27,7 @@ from ui_components import (
     PackageListFrame,
     StatusBar,
 )
+from ui_dispatch import UiDispatcher
 from version import __version__
 from winget_runner import (
     Package,
@@ -39,8 +41,15 @@ logger = logging.getLogger(__name__)
 
 APPEARANCE_OPTIONS = ["System", "Light", "Dark"]
 
+# The second copy of the app finds the running one by this exact title.
+WINDOW_TITLE = f"Winget Upgrade Manager  v{__version__}"
+
 # How long an unanswered "close the running app?" prompt blocks a batch.
 PROMPT_TIMEOUT_SECONDS = 300
+
+# How long a running app gets to close itself before it is force-closed.
+# An app that asks "save changes?" needs a moment for the answer.
+CLOSE_GRACE_SECONDS = 10
 
 # Accepts decimal commas — winget localizes numbers (e.g. "4,5 MB" on Swedish).
 _PROGRESS_RE = re.compile(r"([\d.,]+)\s*(KB|MB|GB)\s*/\s*([\d.,]+)\s*(KB|MB|GB)")
@@ -72,7 +81,7 @@ class WingetUpgradeApp(ctk.CTk):
 
         self.config_data = config.load_config()
 
-        self.title(f"Winget Upgrade Manager  v{__version__}")
+        self.title(WINDOW_TITLE)
         self.geometry("980x760")
         self.minsize(720, 520)
         try:
@@ -93,8 +102,13 @@ class WingetUpgradeApp(ctk.CTk):
         self.current_upgrade_card = None
         self._download_active = False
 
+        # Worker threads hand all UI work to the Tk thread through this.
+        self._dispatcher = UiDispatcher(self)
+        self._post = self._dispatcher.post
+
         self._create_ui(appearance)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._dispatcher.start()
 
         self.after(300, self.refresh_packages)
 
@@ -264,8 +278,13 @@ class WingetUpgradeApp(ctk.CTk):
         self.output_console.append("Running: winget upgrade")
 
         def do_refresh():
-            result = get_upgradable_packages()
-            self.after(0, lambda: self._on_refresh_complete(result))
+            # Always deliver a result, or the UI stays stuck on "Scanning…".
+            try:
+                result = get_upgradable_packages()
+            except Exception as exc:
+                logger.exception("Scan failed unexpectedly")
+                result = ScanResult(error=f"Scanning failed unexpectedly: {exc}")
+            self._post(lambda: self._on_refresh_complete(result))
 
         threading.Thread(target=do_refresh, daemon=True, name="winget-scan").start()
 
@@ -338,7 +357,7 @@ class WingetUpgradeApp(ctk.CTk):
             self.progress_bar.set(0)
 
         def on_output(line: str):
-            self.after(0, lambda text=line: self._handle_output_line(text))
+            self._post(lambda text=line: self._handle_output_line(text))
 
         def on_progress(current: int, total: int, pkg: Package):
             def update_ui():
@@ -351,7 +370,7 @@ class WingetUpgradeApp(ctk.CTk):
                     self.current_upgrade_card = card
                     self._download_active = False
 
-            self.after(0, update_ui)
+            self._post(update_ui)
 
         def on_package_complete(pkg: Package, result: UpgradeResult):
             def update_ui():
@@ -370,7 +389,7 @@ class WingetUpgradeApp(ctk.CTk):
                     icon = "✗"
                 self.output_console.append(f"\n{icon} {pkg.name}: {result.reason}\n")
 
-            self.after(0, update_ui)
+            self._post(update_ui)
 
         def on_complete(success_count: int, fail_count: int, cancelled: bool):
             def update_ui():
@@ -402,7 +421,7 @@ class WingetUpgradeApp(ctk.CTk):
                         message + " — failure reasons are shown on each package"
                     )
 
-            self.after(0, update_ui)
+            self._post(update_ui)
 
         upgrade_packages(
             targets,
@@ -416,7 +435,7 @@ class WingetUpgradeApp(ctk.CTk):
 
     def _log_async(self, message: str):
         """Append to the console from a worker thread."""
-        self.after(0, lambda: self.output_console.append(message))
+        self._post(lambda: self.output_console.append(message))
 
     def _preflight_close_running(self, package: Package):
         """Runs on the worker thread before each upgrade: if the app has
@@ -449,12 +468,19 @@ class WingetUpgradeApp(ctk.CTk):
                 answered.set()
 
             try:
+                # The prompt belongs to the main window and stays hidden while
+                # that is minimized: the batch would wait on it unseen.
+                if self.state() in ("iconic", "withdrawn"):
+                    self.deiconify()
                 dialog_ref["dialog"] = ConfirmDialog(
                     self,
                     "Application is running",
                     f"{package.name} appears to be running:\n\n"
                     + "\n".join(f"    •  {name}" for name in names)
                     + "\n\nClose it so the upgrade can proceed?\n"
+                    "Save your work in it first: anything still open after "
+                    f"{CLOSE_GRACE_SECONDS} seconds is force-closed, and unsaved "
+                    "work is lost.\n\n"
                     "Choosing No upgrades anyway, which may fail on locked files.",
                     on_answer,
                 )
@@ -462,7 +488,7 @@ class WingetUpgradeApp(ctk.CTk):
                 logger.exception("Could not show the close-app prompt")
                 answered.set()
 
-        self.after(0, ask)
+        self._post(ask)
 
         # Wait in slices so a Cancel click doesn't leave the batch parked on
         # an unanswered prompt; never wedge the worker indefinitely either.
@@ -477,7 +503,7 @@ class WingetUpgradeApp(ctk.CTk):
                 if dialog is not None:
                     dialog.dismiss()
 
-            self.after(0, dismiss)
+            self._post(dismiss)
             self._log_async(
                 "Prompt dismissed — "
                 + ("upgrade cancelled." if self.cancel_event.is_set() else "upgrading anyway.")
@@ -489,7 +515,9 @@ class WingetUpgradeApp(ctk.CTk):
 
         self._log_async(f"Closing {', '.join(names)}…")
         try:
-            remaining = process_guard.close_processes(processes)
+            remaining = process_guard.close_processes(
+                processes, grace_seconds=CLOSE_GRACE_SECONDS
+            )
         except Exception:
             logger.exception("Closing processes failed for %s", package.id)
             return
@@ -586,14 +614,41 @@ class WingetUpgradeApp(ctk.CTk):
             ):
                 return
             self.cancel_event.set()
+        self._dispatcher.stop()
         self.destroy()
+
+    def report_callback_exception(self, exc, val, tb):
+        # Tk prints callback errors to stderr, which the windowed exe lacks.
+        logger.error("Unhandled error in UI callback", exc_info=(exc, val, tb))
+        try:
+            self.status_bar.set_status(f"⚠️ Unexpected error: {val} (details in app.log)")
+        except Exception:
+            pass
 
 
 def main():
     config.setup_logging()
+    config.log_uncaught_thread_exceptions()
     logger.info("Starting Winget Upgrade Manager v%s", __version__)
-    app = WingetUpgradeApp()
-    app.mainloop()
+
+    lock = single_instance.InstanceLock()
+    if lock.already_running:
+        logger.info("Already running; bringing the existing window forward")
+        if not single_instance.activate_window(WINDOW_TITLE):
+            single_instance.show_message(
+                "Winget Upgrade Manager", "Winget Upgrade Manager is already running."
+            )
+        return
+
+    try:
+        WingetUpgradeApp().mainloop()
+    except Exception:
+        # Logged for diagnosis, then re-raised so the frozen exe still
+        # shows its crash dialog.
+        logger.exception("Fatal error")
+        raise
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

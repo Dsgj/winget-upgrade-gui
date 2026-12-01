@@ -3,6 +3,48 @@
 All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.3.1] - 2026-12-01
+
+### Fixed
+
+- Upgrades match the package ID exactly (`--exact`). winget's `--id` is a
+  substring match, so an ID contained in another package's ID could hit
+  the wrong package or fail with "multiple packages found". An ID that
+  winget truncated with "…" is still matched by its prefix.
+- A package installed twice (for example x86 and x64) is listed once.
+- Readable reasons for six more winget codes: outdated App Installer,
+  interrupted run, missing source data, no installer for this system,
+  several matching packages, and Microsoft Store failures. A failed scan
+  with a generic code also shows winget's own explanation.
+- Starting the app while it is already open brings the open window to
+  the front, instead of starting a second copy that would run installs
+  in parallel and race on the settings file.
+- Background threads no longer call Tk. Their UI updates are queued and
+  applied by the UI thread; calling Tk from a worker raised errors once
+  the main loop had stopped, for example while the window was closing.
+- An unexpected error during a scan ends the busy state and reports
+  "Scan failed" instead of leaving the window stuck.
+- Errors in UI callbacks and worker threads are written to app.log, and
+  UI errors also show in the status bar. The windowed exe has no console,
+  so they used to vanish.
+- config.json is validated on load: invalid values fall back to their
+  defaults, a UTF-8 byte-order mark is accepted, and unknown keys are
+  kept. Saves are atomic, so an interrupted save can no longer leave a
+  truncated file.
+- An unwritable app data folder or log file no longer stops the app from
+  starting.
+- A failing output callback no longer aborts reading winget's output
+  mid-upgrade.
+- The output console keeps the most recent 5,000 lines instead of growing
+  without limit.
+
+### Changed
+
+- The "close the running app?" prompt restores a minimized main window,
+  opens above other windows, and warns that unsaved work may be lost.
+  Apps get 10 seconds (was 5) to close themselves before they are
+  force-closed.
+
 ## [1.3.0] - 2026-08-04
 
 ### Added

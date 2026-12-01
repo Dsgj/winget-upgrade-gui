@@ -42,3 +42,6 @@ Desktop.ini
 # Local configuration
 .env
 .env.local
+
+# Claude Code local state (settings and task notes hold local paths)
+.claude/
