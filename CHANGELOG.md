@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Closing an app before its upgrade now asks every window of the app to
+  close. Until now the request reached only the app's topmost window, so
+  an app that keeps a small always-on-top window (SumatraPDF's tooltip,
+  for example) never received it and was force-closed after 10 seconds,
+  with no chance to ask about unsaved work.
+
 ## [1.0.0] - 2026-12-03
 
 ### Upgrading packages

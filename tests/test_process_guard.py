@@ -1,8 +1,9 @@
 """Tests for process_guard: name matching, path safety, ancestor exclusion.
 
 Detection tests use this test run's own process as the "running
-application". Nothing is spawned or killed except in the explicitly
-marked close test, which uses a throwaway child process.
+application". Nothing is spawned or killed except in the close tests,
+which use throwaway child processes (tests/close_probe.py for the ones
+that need windows).
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from process_guard import (
     find_running_processes,
     is_safe_install_dir,
 )
+
+CLOSE_PROBE = Path(__file__).with_name("close_probe.py")
 
 
 def _own_image_dir() -> Path:
@@ -191,3 +194,71 @@ def test_close_terminates_a_real_child_process():
     finally:
         if child.poll() is None:
             child.kill()
+
+
+def _probe_pid(log: Path, timeout: float = 20.0) -> int:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if log.exists():
+            for line in log.read_text(encoding="utf-8").splitlines():
+                if line.startswith("ready "):
+                    return int(line.split()[1])
+        time.sleep(0.1)
+    pytest.fail("close_probe.py never reported ready")
+
+
+def _close_requests(log: Path) -> list[str]:
+    lines = log.read_text(encoding="utf-8").splitlines()
+    return sorted(line for line in lines if line.startswith("close "))
+
+
+@pytest.fixture
+def close_probe(tmp_path):
+    """Start tests/close_probe.py; returns (RunningProcess, its log file)."""
+    children: list[subprocess.Popen] = []
+    targets: list[RunningProcess] = []
+
+    def start(mode: str) -> tuple[RunningProcess, Path]:
+        log = tmp_path / f"probe-{mode}.log"
+        children.append(
+            subprocess.Popen(
+                [sys.executable, str(CLOSE_PROBE), str(log), mode],
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        )
+        # The probe reports its own PID: in a venv the Popen PID is the launcher's.
+        pid = _probe_pid(log)
+        exe = process_guard._process_exe(pid)
+        assert exe, "probe process should be inspectable"
+        target = RunningProcess(pid=pid, name=Path(exe).name, exe=exe)
+        targets.append(target)
+        return target, log
+
+    yield start
+
+    for target in targets:
+        if process_guard._identity_holds(target):
+            process_guard._taskkill(["/F", "/PID", str(target.pid)])
+    for child in children:
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=10)
+
+
+def test_close_reaches_the_main_window_behind_an_always_on_top_one(close_probe):
+    target, log = close_probe("exit")
+    started = time.monotonic()
+    remaining = close_processes([target], grace_seconds=8.0, protected_pids=set())
+    elapsed = time.monotonic() - started
+    assert remaining == []
+    assert "close main" in _close_requests(log)
+    assert elapsed < 6.0, "the program should end by itself, before the forced close"
+
+
+def test_close_asks_every_window_exactly_once_before_forcing(close_probe):
+    # A repeated request could dismiss a "save changes?" question the
+    # program has just opened, so one request per window is the contract.
+    target, log = close_probe("ignore")
+    remaining = close_processes([target], grace_seconds=1.5, protected_pids=set())
+    assert remaining == []  # it ignored the requests, so it was forced
+    assert _close_requests(log) == ["close main", "close second"]

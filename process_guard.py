@@ -2,8 +2,9 @@
 
 Maps a winget package to its install folder(s) via the Windows uninstall
 registry, finds running processes whose executables live under those
-folders, and can close them — gracefully first, forcefully only for
-whatever survives. Pure stdlib (winreg + ctypes + taskkill).
+folders, and can close them — gracefully first (a close request to each
+of their windows), forcefully only for whatever survives. Pure stdlib
+(winreg + ctypes + taskkill).
 
 Safety rules, in order of importance:
   * Never touch our own process or any of its ancestors — upgrading the
@@ -52,6 +53,26 @@ _NAME_SUFFIX_RE = re.compile(
 
 _kernel32 = ctypes.windll.kernel32
 _psapi = ctypes.windll.psapi
+
+_WM_CLOSE = 0x0010
+_GW_OWNER = 4
+
+# Window handles are pointer-sized, so these calls are declared. A private
+# user32 instance keeps the prototypes out of the shared ctypes.windll.user32.
+_user32 = ctypes.WinDLL("user32")
+_WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+_user32.EnumWindows.argtypes = [_WNDENUMPROC, wintypes.LPARAM]
+_user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_user32.IsWindowVisible.argtypes = [wintypes.HWND]
+_user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.GetWindow.restype = wintypes.HWND
+_user32.PostMessageW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+]
 
 
 class _PROCESSENTRY32(ctypes.Structure):
@@ -314,6 +335,48 @@ def _taskkill(args: list[str]) -> None:
     )
 
 
+def _closable_windows(pids: set[int]) -> dict[int, list[int]]:
+    """Per PID, the windows a user could close: visible, unowned, top-level.
+
+    Hidden helper windows and owned dialogs are left out on purpose.
+    """
+    found: dict[int, list[int]] = {}
+
+    def visit(hwnd, _lparam):
+        pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if (
+            pid.value in pids
+            and _user32.IsWindowVisible(hwnd)
+            and not _user32.GetWindow(hwnd, _GW_OWNER)
+        ):
+            found.setdefault(pid.value, []).append(hwnd)
+        return True
+
+    callback = _WNDENUMPROC(visit)
+    _user32.EnumWindows(callback, 0)
+    return found
+
+
+def _request_close(targets: list[RunningProcess]) -> None:
+    """Ask each process to close, the way a user closing its windows would.
+
+    taskkill without /F signals a single window per process, the first in
+    z-order, so an always-on-top helper window (a tooltip, say) swallows
+    the request and the main window never hears it. WM_CLOSE goes to every
+    closable window instead, exactly once: a repeat could dismiss the
+    "save changes?" question a program has just opened. A process without
+    such a window still gets taskkill's signal.
+    """
+    windows = _closable_windows({p.pid for p in targets})
+    for process in targets:
+        handles = windows.get(process.pid, [])
+        for hwnd in handles:
+            _user32.PostMessageW(hwnd, _WM_CLOSE, 0, 0)
+        if not handles:
+            _taskkill(["/PID", str(process.pid)])
+
+
 def _identity_holds(process: RunningProcess) -> bool:
     """True while the PID still runs the executable we detected."""
     exe = _process_exe(process.pid)
@@ -344,9 +407,7 @@ def close_processes(
         return []
     logger.info("Closing processes: %s", [(p.pid, p.name) for p in targets])
 
-    # Graceful: taskkill without /F posts WM_CLOSE to the app's windows.
-    for process in targets:
-        _taskkill(["/PID", str(process.pid)])
+    _request_close(targets)
 
     deadline = time.monotonic() + grace_seconds
     while time.monotonic() < deadline:
@@ -355,7 +416,14 @@ def close_processes(
         time.sleep(0.4)
 
     # Force survivors. No /T: descendants may belong to other applications.
-    for process in _still_running(targets):
+    survivors = _still_running(targets)
+    if survivors:
+        logger.info(
+            "Still running after %.0f s, forcing: %s",
+            grace_seconds,
+            [(p.pid, p.name) for p in survivors],
+        )
+    for process in survivors:
         _taskkill(["/F", "/PID", str(process.pid)])
     time.sleep(0.6)
 
