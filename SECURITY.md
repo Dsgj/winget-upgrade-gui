@@ -28,6 +28,17 @@ gh attestation verify WingetUpgradeManager.exe --owner Dsgj
 - **No Telemetry** — Zero data collection
 - **No Network Requests of Its Own** — The app only runs local `winget`
   commands; all downloads are performed by winget itself
+- **No Elevation of Its Own** — The app runs with the rights you start it
+  with and never asks for administrator access. An installer that needs
+  it either shows Windows' own prompt or fails with a reason that says so
+- **Closes Other Apps Only When You Say Yes** — If an app you are
+  upgrading is running, you are asked before anything is closed. The app
+  never closes itself, the programs that started it, or anything matched
+  only by a shared folder such as Windows or Program Files
+- **Local Files Only** — Settings and a log are kept in
+  `%LOCALAPPDATA%\WingetUpgradeManager\`. The log records the winget
+  commands the app ran, package IDs and results, the install folders and
+  process names it checked, and error details. The app sends it nowhere
 - **Automated Builds** — Release executables are built on GitHub's
   infrastructure by [release.yml](.github/workflows/release.yml)
 - **Buildable from Source** — Build your own exe with `python build.py`

@@ -23,10 +23,17 @@ A clear and concise description of what you expected to happen.
 **Screenshots**
 If applicable, add screenshots to help explain your problem.
 
-**Desktop (please complete the following information):**
+**Environment (please complete the following information):**
 
-- OS: [e.g. Windows 11]
-- Version [e.g. 22H2]
+- App version: [shown in the title bar, e.g. v1.3.1]
+- Started from: [the downloaded exe / source, with Python version]
+- Windows: [e.g. Windows 11 24H2]
+- Windows display language: [e.g. English, Swedish]
+- winget version: [output of `winget --version`]
+
+**Log**
+Paste the relevant lines from `%LOCALAPPDATA%\WingetUpgradeManager\app.log`.
+The log contains package names and install paths, so read it before posting.
 
 **Additional context**
 Add any other context about the problem here.

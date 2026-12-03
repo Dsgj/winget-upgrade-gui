@@ -30,6 +30,7 @@ A modern desktop GUI for managing Windows package upgrades via winget — with d
 - 🌍 **Locale-Independent** — Parses winget output structurally, so it works on non-English Windows too
 - 🌙 **Dark / Light / System Theme** — Switch anytime; your choice is remembered
 - 📌 **Pinned Package Awareness** — Pinned packages are shown (deselected by default) instead of silently hidden
+- 🪟 **One Window** — Starting the app while it is already open brings that window to the front instead of running a second copy
 
 ---
 
@@ -46,7 +47,7 @@ A modern desktop GUI for managing Windows package upgrades via winget — with d
 **Requirements:**
 
 - Windows 10/11
-- Python 3.8 or higher
+- Python 3.8 or higher (CI tests on Python 3.14)
 - [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/) (Windows Package Manager)
 
 ```powershell
@@ -66,17 +67,18 @@ python main.py
 ## 🔨 Building from Source
 
 ```powershell
-# Install build dependencies
-pip install -r requirements-dev.txt
+# Install runtime and build dependencies
+pip install -r requirements.txt -r requirements-dev.txt
 
 # Run the build script (embeds the icon and version metadata)
 python build.py
 ```
 
-The executable will be created at `dist/WingetUpgradeManager.exe`. The release
-CI workflow runs this same script, so a local build matches a released one.
+The executable will be created at `dist/WingetUpgradeManager.exe`, and the
+script prints its size and SHA256. The release CI workflow runs this same
+script, so a local build matches a released one.
 
-> **Note:** The executable will be approximately 50-80 MB due to the bundled Python runtime and GUI libraries.
+> **Note:** The executable is roughly 15–20 MB, because it bundles the Python runtime and GUI libraries.
 
 ---
 
@@ -86,10 +88,13 @@ CI workflow runs this same script, so a local build matches a released one.
 2. **Refresh** — Click 🔄 Refresh to check again
 3. **Select** — Tick the packages you want (deselections are remembered)
 4. **Upgrade** — Click ⬆️ *Upgrade Selected*, or the *Upgrade* button on a single card
-5. **If something fails** — The reason appears on the package card and in the output console
+5. **If the app is running** — You are asked whether to close it first. Save your work in it before answering *Yes*: whatever is still open after 10 seconds is force-closed. *No* upgrades anyway, which may fail on locked files
+6. **Cancel** — ✕ *Cancel* stops a batch; the package in flight finishes first
+7. **If something fails** — The reason appears on the package card and in the output console; ↻ *Retry* runs that package again
 
 Settings and logs live in `%LOCALAPPDATA%\WingetUpgradeManager\`
-(`config.json`, `app.log`).
+(`config.json`, `app.log`). Unexpected errors are written to `app.log`, which
+is rotated at 512 KB with two older files kept.
 
 ---
 
@@ -98,16 +103,19 @@ Settings and logs live in `%LOCALAPPDATA%\WingetUpgradeManager\`
 ```text
 winget-upgrade-gui/
 ├── main.py              # Application window and orchestration
-├── ui_components.py     # Custom UI components
+├── ui_components.py     # Custom UI components (cards, console, dialogs)
+├── ui_dispatch.py       # Hands UI updates from worker threads to the UI thread
 ├── winget_runner.py     # winget execution, parsing, return-code mapping
 ├── process_guard.py     # Detects/closes running apps before upgrading
+├── single_instance.py   # Keeps one copy running per Windows session
 ├── config.py            # Persisted settings + logging
 ├── version.py           # Single source of truth for the version
 ├── build.py             # Build script (used locally and by CI)
-├── assets/icon.ico      # Application icon
-├── tests/               # Parser and return-code tests
+├── assets/              # Application icon and README screenshot
+├── tests/               # pytest suite, including GUI tests on a real window
 ├── requirements.txt     # Runtime dependencies
 ├── requirements-dev.txt # Build/test dependencies
+├── ruff.toml            # Lint configuration
 └── .github/workflows/   # CI (lint/test/build) and release automation
 ```
 

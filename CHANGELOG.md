@@ -44,6 +44,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   opens above other windows, and warns that unsaved work may be lost.
   Apps get 10 seconds (was 5) to close themselves before they are
   force-closed.
+- README, CONTRIBUTING, SECURITY and the issue and pull request templates
+  describe the current app: the single-window behaviour, the checks CI
+  runs, what the log contains, and the real size of the exe (15–20 MB,
+  not 50–80 MB).
 
 ## [1.3.0] - 2026-08-04
 
