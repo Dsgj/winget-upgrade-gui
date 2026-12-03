@@ -120,8 +120,6 @@ def main() -> int:
         "customtkinter",
         "--hidden-import",
         "darkdetect",
-        "--hidden-import",
-        "PIL",
         "--collect-all",
         "customtkinter",
         str(project_dir / "main.py"),
