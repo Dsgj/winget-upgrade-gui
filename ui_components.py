@@ -5,7 +5,7 @@ Built on CustomTkinter for a modern appearance in dark and light mode.
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 import customtkinter as ctk
 

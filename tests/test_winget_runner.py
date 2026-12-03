@@ -32,7 +32,7 @@ def display_len(text: str) -> int:
 def row(cells: list[str], widths: list[int]) -> str:
     """Build a winget-style table row: cells padded to display widths."""
     out = ""
-    for cell, width in zip(cells, widths):
+    for cell, width in zip(cells, widths, strict=True):
         out += cell + " " * (width - display_len(cell))
     return out.rstrip()
 

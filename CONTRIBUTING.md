@@ -38,8 +38,8 @@ Open an issue with the `enhancement` label describing:
 
 ## Development Setup
 
-The app targets Python 3.8 or higher. The test tools need Python 3.10 or
-higher, and CI runs everything on Python 3.14 only.
+The app is developed, built and tested on Python 3.14, and CI runs
+everything on that version. Older versions are not tested.
 
 ```powershell
 # Clone your fork
@@ -77,10 +77,7 @@ in the same process fails intermittently.
 ## Code Style
 
 - `ruff check .` must be clean; the rules are in [ruff.toml](ruff.toml)
-  (line length 100)
-- Keep the app importable on Python 3.8: a module that uses newer type
-  hint syntax (`list[str]`, `str | None`) starts with
-  `from __future__ import annotations`
+  (line length 100, target Python 3.14)
 - Use type hints where appropriate
 - Add docstrings to functions and classes
 - Keep functions focused and concise

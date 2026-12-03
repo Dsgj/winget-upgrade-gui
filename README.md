@@ -2,7 +2,7 @@
 
 A modern desktop GUI for managing Windows package upgrades via winget — with dark and light themes.
 
-![Python](https://img.shields.io/badge/Python-3.8+-blue.svg)
+![Python](https://img.shields.io/badge/Python-3.14-blue.svg)
 ![CustomTkinter](https://img.shields.io/badge/CustomTkinter-6.0-green.svg)
 ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue.svg)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
@@ -47,7 +47,8 @@ A modern desktop GUI for managing Windows package upgrades via winget — with d
 **Requirements:**
 
 - Windows 10/11
-- Python 3.8 or higher (CI tests on Python 3.14)
+- Python 3.14 (the version the app is built and tested with; older
+  versions are not tested)
 - [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/) (Windows Package Manager)
 
 ```powershell
