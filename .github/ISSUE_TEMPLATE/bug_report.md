@@ -25,7 +25,7 @@ If applicable, add screenshots to help explain your problem.
 
 **Environment (please complete the following information):**
 
-- App version: [shown in the title bar, e.g. v1.3.1]
+- App version: [shown in the title bar, e.g. v1.0.0]
 - Started from: [the downloaded exe / source, with Python version]
 - Windows: [e.g. Windows 11 24H2]
 - Windows display language: [e.g. English, Swedish]
